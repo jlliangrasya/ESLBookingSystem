@@ -34,7 +34,7 @@ function consecutiveSlotTimes(time24, durationMins) {
 
 /**
  * Active teachers who are free for every slot of the class: not on leave that
- * day and with no other live booking in any of the slots.
+ * day, with no other live booking and no note in any of the slots.
  *
  * `open`          — also have ALL the slots open in teacher_available_slots.
  * `freeButClosed` — free, but haven't opened every slot (only when includeClosed).
@@ -81,10 +81,21 @@ async function findAvailableTeachers({ companyId, date, time24, durationMins, ex
         (openByTeacher[row.teacher_id] ||= new Set()).add(row.slot_time_fmt);
     }
 
+    // A note (e.g. "LUNCH") marks a slot the teacher deliberately blocked off, so a
+    // teacher with a note on any slot of the class isn't free for it.
+    const [notedRows] = await pool.query(
+        `SELECT DISTINCT teacher_id FROM teacher_notes
+         WHERE company_id = ? AND note_date = ?
+           AND TIME_FORMAT(slot_time, '%H:%i') IN (${slotTimes.map(() => '?').join(',')})
+           AND teacher_id IN (${idList})`,
+        [companyId, date, ...slotTimes, ...ids]
+    );
+    const notedIds = new Set(notedRows.map(r => r.teacher_id));
+
     const open = [];
     const freeButClosed = [];
     for (const t of teachers) {
-        if (leaveIds.has(t.id) || bookedIds.has(t.id)) continue;
+        if (leaveIds.has(t.id) || bookedIds.has(t.id) || notedIds.has(t.id)) continue;
         const opened = openByTeacher[t.id];
         if (opened && slotTimes.every(st => opened.has(st))) open.push(t);
         else if (includeClosed) freeButClosed.push(t);
